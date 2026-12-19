@@ -6,6 +6,7 @@
  */
 import Link from "next/link";
 import {
+  AlertTriangleIcon,
   CalendarDaysIcon,
   ClockIcon,
   ArrowRightIcon,
@@ -22,6 +23,8 @@ import {
 } from "@/lib/admin/reservations";
 import { formatDateJst, formatTimeJst } from "@/lib/timezone";
 import { requireAdmin } from "@/lib/auth/admin";
+import { getWebsiteClosures } from "@/lib/shop-closures/server";
+import { findReservationsOnClosedDays, type ClosedDayReservation } from "@/lib/admin/closed-days";
 import { ReservationStatusBadge } from "../_components/status-badge";
 
 export const metadata = {
@@ -35,13 +38,18 @@ export default async function AdminDashboardPage() {
   const todayStartIso = new Date(`${todayStr}T00:00:00+09:00`).toISOString();
   const todayEndIso = new Date(`${todayStr}T23:59:59+09:00`).toISOString();
 
-  const [stats, todayReservations] = await Promise.all([
+  const [stats, todayReservations, website, closedDayReservations] = await Promise.all([
     fetchAdminDashboardStats(now),
     fetchAdminReservations({
       fromIso: todayStartIso,
       toIso: todayEndIso,
       statuses: ["pending", "confirmed", "completed"],
       limit: 50,
+    }),
+    getWebsiteClosures(),
+    findReservationsOnClosedDays().catch((e): ClosedDayReservation[] => {
+      console.error("find reservations on closed days error:", e);
+      return [];
     }),
   ]);
 
@@ -58,6 +66,34 @@ export default async function AdminDashboardPage() {
           今日 ({todayStr}) の状況をまとめています。
         </p>
       </header>
+
+      {/* 定休日（ホームページに合わせている）についてのお知らせ */}
+      {closedDayReservations.length > 0 && (
+        <Link
+          href="/admin/holidays"
+          className="flex items-start gap-2 rounded-lg border-2 border-amber-400 bg-amber-50 p-3 text-sm text-amber-900 hover:bg-amber-100"
+        >
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            お休みの日に予約が <strong>{closedDayReservations.length} 件</strong>入っています。
+            お客様への連絡が必要かもしれません（「休業日」の画面で確認）。
+          </span>
+        </Link>
+      )}
+      {website.source !== "live" && (
+        <Link
+          href="/admin/holidays"
+          className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 hover:bg-amber-100"
+        >
+          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            ホームページの定休日を読めていません（{website.error}）。
+            {website.source === "snapshot"
+              ? "前回読んだ内容で受け付けています。"
+              : "いつもの定休日で受け付けています。"}
+          </span>
+        </Link>
+      )}
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <StatCard

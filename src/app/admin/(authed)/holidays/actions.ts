@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getWebsiteClosures } from "@/lib/shop-closures/server";
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const timeRegex = /^\d{2}:\d{2}(?::\d{2})?$/;
@@ -78,6 +79,21 @@ export async function upsertHoliday(
   }
   revalidatePath("/admin/holidays");
   return { ok: true };
+}
+
+/**
+ * お店のホームページの「○月の定休日」を今すぐ読み直す。
+ * 押さなくても 5 分ほどで自動で読み直すが、ホームページを書き換えた直後に確かめたいとき用。
+ */
+export async function refreshWebsiteClosures(): Promise<
+  { ok: true; message: string } | { ok: false; error: string }
+> {
+  await requireAdmin();
+  const w = await getWebsiteClosures({ force: true });
+  revalidatePath("/admin/holidays");
+  revalidatePath("/admin");
+  if (w.source === "live") return { ok: true, message: "ホームページを読み直しました" };
+  return { ok: false, error: w.error ?? "ホームページを読めませんでした" };
 }
 
 export async function deleteHoliday(input: {

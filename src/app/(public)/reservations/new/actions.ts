@@ -9,6 +9,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   fetchAvailableSlotsForDate,
   fetchAvailableSlotsForRange,
+  fetchCalendarOverrides,
   type DayAvailability,
 } from "@/lib/reservation/queries";
 import {
@@ -17,11 +18,12 @@ import {
 } from "@/lib/reservation/schema";
 import { createCheckoutSessionForReservation } from "@/lib/stripe/server";
 import { notifyReservationCreated } from "@/lib/email/notifications";
-import { dateStringAfterDays } from "@/lib/timezone";
+import { dateStringAfterDays, formatDateJst } from "@/lib/timezone";
 import {
   BOOKING_HORIZON_MONTHS,
   MAX_RESERVATIONS_IN_HORIZON,
   MIN_GAP_DAYS_BETWEEN_RESERVATIONS,
+  effectiveDayCalendar,
 } from "@/lib/calendar";
 
 /** PostgrestError は標準 Error 派生でないため、message/code/details/hint を引き出す */
@@ -150,6 +152,18 @@ export async function submitReservation(
   }
 
   const { menuIds, startAtIso, endAtIso, customer, paymentMethod } = parsed.data;
+
+  // お休みの日（臨時休業・ホームページの定休日を含む）には入れない。
+  // 画面では選べないが、画面を開いている間にお休みになった場合などに備えて、ここでも確かめる。
+  const startDate = formatDateJst(new Date(startAtIso));
+  const day = effectiveDayCalendar(startDate, await fetchCalendarOverrides(startDate, startDate));
+  if (!day.isOpen) {
+    const [, mm, dd] = startDate.split("-");
+    return {
+      ok: false,
+      error: `申し訳ありません。${Number(mm)}月${Number(dd)}日はお休みのため、ご予約いただけません。別の日をお選びください。`,
+    };
+  }
 
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.rpc("create_reservation", {

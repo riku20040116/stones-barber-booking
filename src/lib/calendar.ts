@@ -4,13 +4,14 @@
  *   - 平日 9:30〜19:30
  *   - 土日祝 9:00〜19:00
  *   - 毎週月曜 定休
- *   - 第3月曜・火曜 は連休（つまり 第3火曜 も休み）
+ *   - 第3月曜・火曜 は連休（第3月曜とその翌日の火曜。shop-closures/rules.ts）
  *   - Web キャンセルは予約日の 7 日前 0:00 まで（isWebCancellable 参照）
  *   - 予約スロット粒度: 30 分
  *
- * 例外:
- *   - holidays テーブル（DB）で臨時休業 / 例外営業時間を上書き可能。
- *     ここでは「ベースのカレンダー」をハードコードし、DB の例外は別関数で重ねる。
+ * 例外（effectiveDayCalendar に overrides として渡す。先に並んだものが優先）:
+ *   1. 管理画面の「休業日」（holiday_overrides テーブル）の臨時休業 / 例外営業時間
+ *   2. お店のホームページの「○月の定休日」（shop-closures/。書いてある月はそちらに合わせる）
+ *   ここでは「ベースのカレンダー」（いつもの定休日）だけを持ち、例外は queries.ts で重ねる。
  */
 
 import {
@@ -18,10 +19,10 @@ import {
   type TimeString,
   formatDateJst,
   formatTimeJst,
-  getDowJst,
   jstWallToUtc,
   parseISO,
 } from "./timezone";
+import { standardHours, standingClosureReason } from "./shop-closures/rules";
 
 export const SLOT_GRANULARITY_MIN = 15;
 
@@ -90,39 +91,25 @@ export function nthWeekOfMonth(dayOfMonth: number): number {
   return Math.ceil(dayOfMonth / 7);
 }
 
-/** 第3月曜・火曜の連休判定（火曜のみ。月曜は通常定休でカバー） */
-export function isThirdTuesdayInJst(dateStr: DateString): boolean {
-  const utc = jstWallToUtc(dateStr, "12:00");
-  if (getDowJst(utc) !== 2) return false; // 火曜以外
-  const dom = Number(dateStr.slice(-2));
-  return nthWeekOfMonth(dom) === 3;
-}
-
 /** 「今日以降 / 当日含む？」を制御するためのフラグつき判定 */
 export function isPastDate(dateStr: DateString, now: Date = new Date()): boolean {
   return dateStr < formatDateJst(now);
 }
 
-/** ハードコード済みの定休判定（DB 例外を含まない） */
+/**
+ * いつもの定休日の判定（例外を含まない）。
+ * 毎週月曜と、第3月曜の翌日の火曜（以前は「第3火曜」で判定していたが、月の 1 日が火曜日の月で
+ * 1 週間ずれていたので直した。shop-closures/rules.ts）。
+ */
 export function defaultClosureReason(dateStr: DateString): string | null {
-  const utc = jstWallToUtc(dateStr, "12:00");
-  const dow = getDowJst(utc);
-  if (dow === 1) return "毎週月曜は定休日です";
-  if (isThirdTuesdayInJst(dateStr)) return "第3火曜は連休のため休業です";
-  return null;
+  return standingClosureReason(dateStr);
 }
 
-/** ベースカレンダー（DB 例外抜き） */
+/** ベースカレンダー（例外抜き） */
 export function baseDayCalendar(dateStr: DateString): DayCalendar {
   const closure = defaultClosureReason(dateStr);
   if (closure) return { isOpen: false, reason: closure };
-
-  const dow = getDowJst(jstWallToUtc(dateStr, "12:00"));
-  // 0=日, 6=土 ... 平日は 1..5 だが月曜は除外済
-  if (dow === 0 || dow === 6) {
-    return { isOpen: true, open: "09:00", close: "19:00" };
-  }
-  return { isOpen: true, open: "09:30", close: "19:30" };
+  return { isOpen: true, ...standardHours(dateStr) };
 }
 
 /** holiday_overrides の型（DB 由来） */

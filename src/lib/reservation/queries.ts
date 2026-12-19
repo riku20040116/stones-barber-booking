@@ -16,6 +16,7 @@ import {
   type HolidayOverride,
 } from "@/lib/calendar";
 import { formatDateJst } from "@/lib/timezone";
+import { fetchWebsiteOverrides } from "@/lib/shop-closures/server";
 import type { Database } from "@/types/database";
 
 /**
@@ -132,7 +133,25 @@ export async function fetchActiveMenus(): Promise<MenuRow[]> {
   }
 }
 
-/** 1ヶ月分の holiday_overrides を取得 */
+/**
+ * 予約の画面・管理画面のカレンダーで使う、休業・営業の例外（期間内）。
+ *   1. 管理画面の「休業日」で登録した日（いちばん優先）
+ *   2. お店のホームページの「○月の定休日」（shop-closures/）
+ *   どちらにも無い日は、いつもの定休日（calendar.ts の baseDayCalendar）。
+ * effectiveDayCalendar は先に見つかった例外を使うので、優先するものを先に並べている。
+ */
+export async function fetchCalendarOverrides(
+  fromDateStr: string,
+  toDateStr: string,
+): Promise<HolidayOverride[]> {
+  const [db, website] = await Promise.all([
+    fetchHolidayOverridesInRange(fromDateStr, toDateStr),
+    fetchWebsiteOverrides(fromDateStr, toDateStr),
+  ]);
+  return [...db, ...website];
+}
+
+/** 管理画面の「休業日」で登録した日（holiday_overrides）だけを取得 */
 export async function fetchHolidayOverridesInRange(
   fromDateStr: string,
   toDateStr: string,
@@ -175,8 +194,6 @@ export async function fetchAvailableSlotsForDate(params: {
   if (totalDurationMin <= 0) return [];
 
   try {
-    // anon クライアント（RLS 適用）: 公開可能な menus / holiday_overrides 用
-    const supabase = await createSupabaseServerClient();
     // admin クライアント（RLS bypass）: 既存予約の読み出し用（時刻と状態のみ取得）
     const admin = tryGetAdminClient();
 
@@ -185,7 +202,7 @@ export async function fetchAvailableSlotsForDate(params: {
     const dayStartUtc = new Date(`${dateStr}T00:00:00+09:00`);
     const dayEndUtc = new Date(`${dateStr}T23:59:59+09:00`);
 
-    const [reservationsRes, overridesRes] = await Promise.all([
+    const [reservationsRes, overrides] = await Promise.all([
       admin
         ? admin
             .from("reservations")
@@ -194,17 +211,12 @@ export async function fetchAvailableSlotsForDate(params: {
             .lte("start_at", dayEndUtc.toISOString())
             .in("status", ["pending", "confirmed"])
         : Promise.resolve({ data: [], error: null }),
-      supabase
-        .from("holiday_overrides")
-        .select("date, type, open_time, close_time, reason")
-        .eq("date", dateStr),
+      // 臨時休業（管理画面）＋ホームページの定休日
+      fetchCalendarOverrides(dateStr, dateStr),
     ]);
 
     if (reservationsRes.error) {
       logSupabaseError("availability reservations error", reservationsRes.error);
-    }
-    if (overridesRes.error) {
-      logSupabaseError("availability overrides error", overridesRes.error);
     }
 
     const slots = generateAvailableSlots({
@@ -214,7 +226,7 @@ export async function fetchAvailableSlotsForDate(params: {
         start: new Date(r.start_at),
         end: new Date(r.end_at),
       })),
-      overrides: (overridesRes.data ?? []) as HolidayOverride[],
+      overrides,
       leadTimeMin,
     });
 
@@ -271,22 +283,21 @@ export async function fetchAvailableSlotsForRange(params: {
   }
   if (dateStrs.length === 0) return [];
 
-  // Supabase 未設定なら overrides=空・予約=空として枠を生成（営業時間情報だけは表示できる）
+  // Supabase 未設定なら予約=空として枠を生成（営業時間・ホームページの定休日だけは反映する）
   if (!isSupabaseConfigured()) {
+    const website = await fetchWebsiteOverrides(fromDateStr, toDateStr);
     return dateStrs.map((dateStr) =>
-      buildDayAvailability(dateStr, [], [], totalDurationMin, leadTimeMin),
+      buildDayAvailability(dateStr, [], website, totalDurationMin, leadTimeMin),
     );
   }
 
   try {
-    // anon クライアント（RLS 適用）: holiday_overrides 用
-    const supabase = await createSupabaseServerClient();
     // admin クライアント（RLS bypass）: 既存予約の読み出し用
     const admin = tryGetAdminClient();
     const dayStartUtc = new Date(`${fromDateStr}T00:00:00+09:00`);
     const dayEndUtc = new Date(`${toDateStr}T23:59:59+09:00`);
 
-    const [reservationsRes, overridesRes] = await Promise.all([
+    const [reservationsRes, overrides] = await Promise.all([
       admin
         ? admin
             .from("reservations")
@@ -295,11 +306,8 @@ export async function fetchAvailableSlotsForRange(params: {
             .lte("start_at", dayEndUtc.toISOString())
             .in("status", ["pending", "confirmed"])
         : Promise.resolve({ data: [], error: null }),
-      supabase
-        .from("holiday_overrides")
-        .select("date, type, open_time, close_time, reason")
-        .gte("date", fromDateStr)
-        .lte("date", toDateStr),
+      // 臨時休業（管理画面）＋ホームページの定休日
+      fetchCalendarOverrides(fromDateStr, toDateStr),
     ]);
 
     if (reservationsRes.error) {
@@ -308,18 +316,11 @@ export async function fetchAvailableSlotsForRange(params: {
         reservationsRes.error,
       );
     }
-    if (overridesRes.error) {
-      logSupabaseError(
-        "fetchAvailableSlotsForRange overrides error",
-        overridesRes.error,
-      );
-    }
 
     const reservations = (reservationsRes.data ?? []).map((r) => ({
       start: new Date(r.start_at),
       end: new Date(r.end_at),
     }));
-    const overrides = (overridesRes.data ?? []) as HolidayOverride[];
 
     return dateStrs.map((dateStr) =>
       buildDayAvailability(
@@ -332,9 +333,10 @@ export async function fetchAvailableSlotsForRange(params: {
     );
   } catch (e) {
     logSupabaseError("fetchAvailableSlotsForRange exception", e);
-    // ネットワーク不通時は overrides・予約とも空として営業時間ベースの枠を返す
+    // ネットワーク不通時は予約=空として営業時間ベースの枠を返す（ホームページの定休日は反映する）
+    const website = await fetchWebsiteOverrides(fromDateStr, toDateStr);
     return dateStrs.map((dateStr) =>
-      buildDayAvailability(dateStr, [], [], totalDurationMin, leadTimeMin),
+      buildDayAvailability(dateStr, [], website, totalDurationMin, leadTimeMin),
     );
   }
 }

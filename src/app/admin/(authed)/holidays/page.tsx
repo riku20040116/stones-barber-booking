@@ -1,14 +1,18 @@
 /**
  * 管理画面 / 休業日・特別営業時間。
+ *  - ホームページから読んだ「○月の定休日」（自動）と、お休みの日に入っている予約
  *  - 過去〜未来の一覧（過去は折りたたみ可能）
- *  - 新規登録 / 削除
+ *  - 新規登録 / 削除（ホームページより優先される）
  */
 import { Card, CardContent } from "@/components/ui/card";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { formatDateJst } from "@/lib/timezone";
+import { getWebsiteClosures } from "@/lib/shop-closures/server";
+import { findReservationsOnClosedDays, type ClosedDayReservation } from "@/lib/admin/closed-days";
 import type { Database } from "@/types/database";
 import { HolidayForm } from "./holiday-form";
 import { HolidayRow } from "./holiday-row";
+import { ClosedDayReservationsCard, WebsiteClosuresCard } from "./website-closures-card";
 
 export const metadata = {
   title: "休業日管理 | 管理画面",
@@ -19,10 +23,14 @@ type HolidayRowDb = Database["public"]["Tables"]["holiday_overrides"]["Row"];
 export default async function AdminHolidaysPage() {
   const supabase = await createSupabaseServerClient();
   const today = formatDateJst(new Date());
-  const { data, error } = await supabase
-    .from("holiday_overrides")
-    .select("*")
-    .order("date", { ascending: true });
+  const [{ data, error }, website, closedDayReservations] = await Promise.all([
+    supabase.from("holiday_overrides").select("*").order("date", { ascending: true }),
+    getWebsiteClosures(),
+    findReservationsOnClosedDays().catch((e): ClosedDayReservation[] => {
+      console.error("find reservations on closed days error:", e);
+      return [];
+    }),
+  ]);
   if (error) console.error("fetch holidays error:", error);
 
   const all: HolidayRowDb[] = data ?? [];
@@ -39,9 +47,13 @@ export default async function AdminHolidaysPage() {
           休業日・特別営業時間
         </h1>
         <p className="text-sm text-zinc-600">
-          基本カレンダー（毎週月・第3火）以外の休業や、臨時の営業時間変更を登録します。
+          定休日は、お店のホームページの「○月の定休日」に自動で合わせています。
+          それ以外の臨時休業や、営業時間の変更はここで登録します（ここでの登録がいちばん優先されます）。
         </p>
       </header>
+
+      <ClosedDayReservationsCard items={closedDayReservations} />
+      <WebsiteClosuresCard website={website} today={today} />
 
       <Card>
         <CardContent className="space-y-3 py-2">

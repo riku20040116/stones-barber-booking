@@ -15,7 +15,7 @@ import {
 } from "@/lib/admin/reservations";
 import { formatDateJst, formatTimeJst, getDowJst } from "@/lib/timezone";
 import { effectiveDayCalendar } from "@/lib/calendar";
-import { fetchHolidayOverridesInRange } from "@/lib/reservation/queries";
+import { fetchCalendarOverrides } from "@/lib/reservation/queries";
 
 export const metadata = {
   title: "予約カレンダー | 管理画面",
@@ -70,7 +70,7 @@ export default async function AdminCalendarPage({
 
   const [reservations, overrides] = await Promise.all([
     fetchAdminReservations({ fromIso, toIso, limit: 1000 }),
-    fetchHolidayOverridesInRange(monthStart, monthEnd),
+    fetchCalendarOverrides(monthStart, monthEnd),
   ]);
 
   // 日別にグルーピング

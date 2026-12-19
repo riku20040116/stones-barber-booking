@@ -8,6 +8,7 @@ import "server-only";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { HolidayOverride } from "@/lib/calendar";
 import { formatDateJst, formatTimeJst, jstWallToUtc } from "@/lib/timezone";
+import { fetchWebsiteOverrides } from "@/lib/shop-closures/server";
 import codeDefs from "@/lib/sheet/menu-codes.json";
 import { MENU_ALIASES } from "./aliases.ts";
 import { buildCatalog } from "./parse.ts";
@@ -38,13 +39,13 @@ export type JudgeData = {
   overrides: HolidayOverride[];
 };
 
-/** fromDate〜toDate（日本時間・両端を含む）の有効な予約と臨時休業 */
+/** fromDate〜toDate（日本時間・両端を含む）の有効な予約と、臨時休業・ホームページの定休日 */
 export async function loadJudgeData(fromDate: string, toDate: string): Promise<JudgeData> {
   const admin = createSupabaseAdminClient();
   const fromUtc = jstWallToUtc(fromDate, "00:00");
   const toUtc = new Date(jstWallToUtc(toDate, "00:00").getTime() + 24 * 60 * 60 * 1000);
 
-  const [resv, hol] = await Promise.all([
+  const [resv, hol, website] = await Promise.all([
     admin
       .from("reservations")
       .select("id, code, start_at, end_at, customer_name")
@@ -57,6 +58,7 @@ export async function loadJudgeData(fromDate: string, toDate: string): Promise<J
       .select("date, type, open_time, close_time, reason")
       .gte("date", fromDate)
       .lte("date", toDate),
+    fetchWebsiteOverrides(fromDate, toDate),
   ]);
   if (resv.error) throw new Error(`予約を読めませんでした（${resv.error.message}）`);
   if (hol.error) throw new Error(`お休みの設定を読めませんでした（${hol.error.message}）`);
@@ -75,7 +77,8 @@ export async function loadJudgeData(fromDate: string, toDate: string): Promise<J
         name: r.customer_name,
       };
     }),
-    overrides: (hol.data ?? []) as HolidayOverride[],
+    // 管理画面の臨時休業を先に（優先）、ホームページの定休日をあとに並べる
+    overrides: [...((hol.data ?? []) as HolidayOverride[]), ...website],
   };
 }
 

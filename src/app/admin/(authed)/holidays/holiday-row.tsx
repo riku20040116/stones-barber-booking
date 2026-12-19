@@ -62,7 +62,7 @@ export function HolidayRow({ holiday }: { holiday: HolidayRowDb }) {
           <DialogHeader>
             <DialogTitle>{holiday.date} の登録を削除しますか？</DialogTitle>
             <DialogDescription>
-              削除すると、この日の例外設定は基本カレンダーに戻ります。
+              削除すると、この日はホームページの定休日（書いていない月はいつもの定休日）に合わせて決まります。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

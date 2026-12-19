@@ -21,15 +21,15 @@ import { Card, CardContent } from "@/components/ui/card";
 import { MonthlyCalendar } from "@/components/public/monthly-calendar";
 import { STORE } from "@/lib/constants";
 import { formatPhoneForLink } from "@/lib/format";
-import { fetchHolidayOverridesInRange } from "@/lib/reservation/queries";
+import { fetchCalendarOverrides } from "@/lib/reservation/queries";
 import { dateStringAfterDays, todayJstStart } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  // 当月＋翌月の臨時休業を取得してカレンダーに反映する。
+  // 当月＋翌月の臨時休業・ホームページの定休日を取得してカレンダーに反映する。
   const today = todayJstStart();
-  const overrides = await fetchHolidayOverridesInRange(
+  const overrides = await fetchCalendarOverrides(
     dateStringAfterDays(today, 0),
     dateStringAfterDays(today, 70),
   );
@@ -144,7 +144,7 @@ export default async function HomePage() {
               営業日カレンダー
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              グレーの日はお休みです。臨時休業もこちらに反映されます。
+              「休」の日はお休みです。お店のホームページの定休日・臨時休業に合わせています。
             </p>
           </div>
           <MonthlyCalendar overrides={overrides} />
